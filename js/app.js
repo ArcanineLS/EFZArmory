@@ -6,6 +6,8 @@ import { MeshoptDecoder } from '../vendor/meshopt_decoder.module.js';
 const app = document.getElementById('app');
 const pickerEl = document.getElementById('picker');
 let D;                      // data.json
+let DOTD = null;            // data/dotd.json: Dawn of the Dead server armory (prices, level locks)
+let liveHash = null;        // weapon page: hash that reopens the build being edited
 let viewer = null;          // active 3D viewer
 let modKey = null;          // Escape handler of the modding screen
 
@@ -30,6 +32,24 @@ const CATEGORY = {
 const catName = c => CATEGORY[c] || CLASS[c] || c;
 const FIRE = { single: 'Semi', fullauto: 'Auto', burst: 'Burst', doublet: 'Double', pump: 'Pump', semi: 'Semi' };
 const ROLE = { STD: 'Standard', AP: 'Armor-piercing', AP2: 'Enhanced penetration', HP: 'Expanding', SUB: 'Subsonic', TR: 'Tracer' };
+
+// ------------------------------------------------------------------ Dawn of the Dead server layer
+const dotdOn = () => !!DOTD && state.dotd;
+const money = n => '$' + Number(n).toLocaleString('en-US');
+const shop = k => (dotdOn() ? DOTD.items[k] : null);
+const priceTag = k => (shop(k) ? money(shop(k).p) : 'Not sold');
+const priceChip = k => (dotdOn() ? `<span class="pr${shop(k) ? '' : ' none'}">${shop(k) ? money(shop(k).p) : 'not sold'}</span>` : '');
+const levelText = r => (r.l ? `DOTD level ${r.l}` : 'No level lock');
+function shopLine(k) {
+  if (!dotdOn()) return '';
+  const r = shop(k);
+  return r ? `<div class="shop"><b>${money(r.p)}</b><span>${levelText(r)}</span></div>` : '<div class="shop none">Not sold at the armory</div>';
+}
+function shopTags(k) {
+  if (!dotdOn()) return '';
+  const r = shop(k);
+  return r ? `<span class="tag shop">Armory ${money(r.p)}</span><span class="tag shop">${levelText(r)}</span>` : '<span class="tag shop none">Not sold on Dawn of the Dead</span>';
+}
 
 function slotLabel(name) {
   const base = name.replace(/_?\d+$/, '');
@@ -331,7 +351,7 @@ function mountViewer(host) {
 
 // ------------------------------------------------------------------ pages
 const weaponClass = k => CLASS[D.items[D.weapons[k].tpl].c] || D.items[D.weapons[k].tpl].c;
-const state = { wq: '', wclass: '', wcal: '', wsort: 'name', pq: '', pcat: '', pgun: '', plimit: 120 };
+const state = { dotd: (() => { try { return localStorage.getItem('efz-dotd') === '1'; } catch { return false; } })(), wq: '', wclass: '', wcal: '', wsort: 'name', pq: '', pcat: '', pgun: '', plimit: 120 };
 
 function pageWeapons() {
   const classes = {}, cals = {};
@@ -340,7 +360,7 @@ function pageWeapons() {
     <div class="bar">
       <input type="search" id="q" placeholder="Search ${Object.keys(D.weapons).length} weapons…" value="${esc(state.wq)}" aria-label="Search weapons">
       <select id="cal" aria-label="Calibre"><option value="">All calibres</option>${Object.entries(cals).sort((a, b) => a[1].localeCompare(b[1], 'en', { numeric: true })).map(([k, l]) => `<option value="${k}"${state.wcal === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
-      <select id="sort" aria-label="Sort">${[['name', 'Name'], ['dmg', 'Damage'], ['rpm', 'Fire rate'], ['range', 'Range'], ['ergo', 'Ergonomics'], ['recoil', 'Lowest recoil'], ['weight', 'Lightest']].map(([v, l]) => `<option value="${v}"${state.wsort === v ? ' selected' : ''}>Sort: ${l}</option>`).join('')}</select>
+      <select id="sort" aria-label="Sort">${[['name', 'Name'], ['dmg', 'Damage'], ['rpm', 'Fire rate'], ['range', 'Range'], ['ergo', 'Ergonomics'], ['recoil', 'Lowest recoil'], ['weight', 'Lightest'], ...(dotdOn() ? [['price', 'Cheapest (armory)']] : [])].map(([v, l]) => `<option value="${v}"${state.wsort === v ? ' selected' : ''}>Sort: ${l}</option>`).join('')}</select>
       <span class="count" id="count"></span>
     </div>
     <div class="chips" id="classes">
@@ -359,14 +379,15 @@ function pageWeapons() {
       rpm: (a, b) => b[1].rpm - a[1].rpm, range: (a, b) => b[1].base.MaxRange - a[1].base.MaxRange,
       ergo: (a, b) => S(b[0]).ergonomics - S(a[0]).ergonomics, recoil: (a, b) => S(a[0]).recoilUp - S(b[0]).recoilUp,
       weight: (a, b) => S(a[0]).weight - S(b[0]).weight,
+      price: (a, b) => (shop('w:' + a[0])?.p ?? 1e12) - (shop('w:' + b[0])?.p ?? 1e12),
     };
-    list.sort(sorts[state.wsort]);
+    list.sort(dotdOn() || state.wsort !== 'price' ? sorts[state.wsort] : sorts.name);
     document.getElementById('count').textContent = `${list.length} shown`;
     document.getElementById('grid').innerHTML = list.map(([k, w]) => {
       const s = S(k);
       return `<a class="card" href="#/w/${k}">${icon(w.tpl)}
         <div class="nm">${esc(w.n)}</div>
-        <div class="meta"><span>${esc(w.calLabel)}</span><span>${esc(weaponClass(k))}</span></div>
+        <div class="meta"><span>${esc(w.calLabel)}</span><span>${esc(weaponClass(k))}</span></div>${shopLine('w:' + k)}
         <div class="row">
           <div>Dmg<b>${fmt(w.pz.MaxDamage ?? 0, 1)}</b></div><div>RPM<b>${w.rpm}</b></div>
           <div>Ergo<b>${fmt(s.ergonomics, 0)}</b></div><div>Recoil<b>${fmt(s.recoilUp, 0)}</b></div>
@@ -397,7 +418,7 @@ function roundsTable(calKey, w) {
   const cal = D.calibres[calKey];
   if (!cal) return '<p class="note">No ammunition data for this calibre.</p>';
   const dmg = w ? [w.pz.MinDamage, w.pz.MaxDamage] : null;
-  return `<div class="tbl-wrap"><table><thead><tr><th>Round</th><th>Type</th>${dmg ? '<th class="r">Damage</th>' : ''}<th>Effect in Project Zomboid</th></tr></thead><tbody>
+  return `<div class="tbl-wrap"><table><thead><tr><th>Round</th><th>Type</th>${dmg ? '<th class="r">Damage</th>' : ''}${dotdOn() ? '<th class="r">Armory</th>' : ''}<th>Effect in Project Zomboid</th></tr></thead><tbody>
     ${cal.rounds.map(r => {
       let mul = 1;
       for (const f of r.fx || []) if (f[0] === 'Multiply' && f[1] === 'MaxDamage') mul = f[2];
@@ -405,6 +426,7 @@ function roundsTable(calKey, w) {
       return `<tr><td><div class="ic">${r.id ? icon(r.id, 'ico') : '<span class="ico"></span>'}<span>${name}<span class="sub">${r.vanilla ? esc(r.type) : esc(r.box || '')}</span></span></div></td>
         <td><span class="role ${esc(r.role)}" title="${esc(ROLE[r.role] || r.role)}">${esc(r.role)}</span></td>
         ${dmg ? `<td class="r">${fmt(dmg[0] * mul, 2)}–${fmt(dmg[1] * mul, 2)}</td>` : ''}
+        ${dotdOn() ? `<td class="r">${r.id ? priceTag('a:' + r.id) + (shop('ab:' + r.id) ? `<span class="sub">${money(shop('ab:' + r.id).p)} / ${shop('ab:' + r.id).k} pack</span>` : '') : '–'}</td>` : ''}
         <td>${esc(r.tip || 'Ordinary. Weapon base values.')}</td></tr>`;
     }).join('')}</tbody></table></div>`;
 }
@@ -426,7 +448,7 @@ function pageWeapon(key, shared) {
     <div class="crumb"><a href="#/">Weapons</a> / ${esc(weaponClass(key))}</div>
     <div class="head"><h1>${esc(W.n)}</h1>
       <span class="tag acc">${esc(W.calLabel)}</span><span class="tag">${W.rpm} RPM</span>
-      <span class="tag">${W.modes.map(m => FIRE[m] || m).join(' / ')}</span><span class="tag">${esc(key)}</span></div>
+      <span class="tag">${W.modes.map(m => FIRE[m] || m).join(' / ')}</span><span class="tag">${esc(key)}</span>${shopTags('w:' + key)}</div>
     <div class="split">
       <div>
         <div class="viewer" id="view">
@@ -477,6 +499,15 @@ function pageWeapon(key, shared) {
     const delta = (a, b, lowerBetter, d = 0) => Math.abs(a - b) < 1e-9 ? '' : `<small class="${(a < b) === !!lowerBetter ? 'up' : 'down'}">${signed(a - b, d)}</small>`;
     const row = (l, val, extra = '') => `<div class="stat"><span>${l}</span><b>${val}${extra}</b></div>`;
     const meter = (l, val, max, extra) => `<div class="meter"><div class="lbl"><span>${l}</span><b>${fmt(val, 0)}${extra}</b></div><div class="track"><div class="fill" style="width:${Math.max(2, Math.min(100, val / max * 100))}%"></div></div></div>`;
+    let shopHtml = '';
+    if (dotdOn()) {
+      const g = shop('w:' + key);
+      let sum = 0, unsold = 0;
+      for (const t of Object.values(tree)) { const r = shop(t); if (r) sum += r.p; else unsold++; }
+      shopHtml = `<h2 class="sub">Dawn of the Dead armory</h2><div class="stats">
+        ${row('Weapon', g ? money(g.p) : 'Not sold')}${row('Unlocks at', g ? (g.l ? 'DOTD level ' + g.l : 'Level 0') : '–')}
+        ${row('Fitted parts, bought one by one', money(sum))}${row('Fitted parts not sold', unsold)}</div>`;
+    }
     document.getElementById('statpanel').innerHTML = `<h2>Stats — this build</h2>
       ${meter('Ergonomics', s.ergonomics, 100, delta(s.ergonomics, ref.ergonomics, false))}
       ${meter('Vertical recoil', s.recoilUp, 600, delta(s.recoilUp, ref.recoilUp, true))}
@@ -499,6 +530,7 @@ function pageWeapon(key, shared) {
         ${row('Targets per shot', W.pz.MaxHitCount ?? 1)}
         ${row('Pellets', W.pz.ProjectileCount ?? 1)}
       </div>
+      ${shopHtml}
       <p class="note">Coloured numbers compare against the default build. Range uses the mod's default sandbox multiplier (×${D.mod.range}).</p>`;
     const warn = [];
     if (s.missing.length) warn.push(`Not ready to fire — required slot empty: ${s.missing.map(m => esc(slotLabel(slotOf(m)))).join(', ')}`);
@@ -514,7 +546,7 @@ function pageWeapon(key, shared) {
       return `<li><button class="slot${p ? '' : s.q ? ' empty req' : ' empty'}" data-path="${esc(path)}">
         <span class="sl">${esc(slotLabel(s.n))}</span>
         <span class="pn">${p ? esc(p.n) : s.q ? 'Required — empty' : 'Empty'}</span>
-        <span class="mods">${p ? modChips(p) : `<span>${D.filters[s.f].length} options</span>`}</span></button>
+        <span class="mods">${p ? modChips(p) + priceChip(cur) : `<span>${D.filters[s.f].length} options</span>`}</span></button>
         ${p ? slotsHtml(cur, path) : ''}</li>`;
     }).join('');
     return rows ? (parent === '' ? rows : `<ul>${rows}</ul>`) : '';
@@ -692,6 +724,7 @@ function pageWeapon(key, shared) {
   document.getElementById('copycode').onclick = e => { gameCode(); e.target.textContent = 'Code copied'; setTimeout(() => { e.target.textContent = 'Copy game code'; }, 1600); };
   document.getElementById('modrevert').onclick = () => { tree = { ...loaded }; redraw(false); say('Reverted.'); };
 
+  liveHash = () => shareHash(key, tree);
   const redraw = refit => { treeEl.innerHTML = slotsHtml(W.tpl, ''); drawStats(); buildMod(); v?.show(W.tpl, tree, refit && !modding); };
   redraw(true);
 
@@ -707,7 +740,7 @@ function pageWeapon(key, shared) {
   document.getElementById('preset').onchange = e => { preset = e.target.value; tree = { ...W.presets[preset] }; loaded = { ...tree }; redraw(true); };
   document.getElementById('refit').onclick = () => { v?.fit(); v?.render(); };
   document.getElementById('mags').innerHTML = W.mags.length
-    ? `<div class="tbl-wrap"><table><tbody>${W.mags.map(t => { const m = D.items[t]; return m ? `<tr class="link" data-href="#/p/${t}"><td><div class="ic">${icon(t, 'ico')}<span>${esc(m.n)}</span></div></td><td class="r">${m.cap || 0} rds</td></tr>` : ''; }).join('')}</tbody></table></div>`
+    ? `<div class="tbl-wrap"><table><tbody>${W.mags.map(t => { const m = D.items[t]; return m ? `<tr class="link" data-href="#/p/${t}"><td><div class="ic">${icon(t, 'ico')}<span>${esc(m.n)}</span></div></td><td class="r">${m.cap || 0} rds</td>${dotdOn() ? `<td class="r">${priceTag(t)}</td>` : ''}</tr>` : ''; }).join('')}</tbody></table></div>`
     : `<p class="note">Fixed magazine${W.nativeCap ? ` — ${W.nativeCap} round${W.nativeCap > 1 ? 's' : ''} loaded directly` : ' — see the build tree'}.</p>`;
 }
 
@@ -730,7 +763,7 @@ function openPicker(title, tpls, current, required, choose) {
           return Math.abs(val) < 1e-9 ? '' : `<span class="${(val < 0) === lowerBetter ? 'up' : 'down'}">${k === 'e' ? 'Ergo' : k === 'r' ? 'Recoil' : 'Wt'} ${signed(val, k === 'w' ? 2 : 1)}${unit}</span>`;
         };
         return `<button class="opt${t === current ? ' cur' : ''}" data-t="${t}">${icon(t)}
-          <span class="nm">${esc(p.n)}<small>${esc(catName(p.c))}${p.cap ? ` · ${p.cap} rds` : ''}${p.zoom ? ` · ${[...new Set(p.zoom.flat())].map(z => z + '×').join('/')}` : ''}</small></span>
+          <span class="nm">${esc(p.n)}<small>${esc(catName(p.c))}${p.cap ? ` · ${p.cap} rds` : ''}${p.zoom ? ` · ${[...new Set(p.zoom.flat())].map(z => z + '×').join('/')}` : ''}${dotdOn() ? ' · ' + (shop(t) ? money(shop(t).p) : 'not sold') : ''}</small></span>
           <span class="d">${d('e', false)}${d('r', true, '%')}${d('w', true)}</span></button>`;
       }).join('');
   };
@@ -760,7 +793,7 @@ function pageParts() {
     </div>
     <div class="chips" id="cats"><button class="chip${state.pcat ? '' : ' on'}" data-c="">All</button>
       ${Object.entries(cats).sort((a, b) => catName(a[0]).localeCompare(catName(b[0]))).map(([c, n]) => `<button class="chip${state.pcat === c ? ' on' : ''}" data-c="${c}">${esc(catName(c))}<i>${n}</i></button>`).join('')}</div>
-    <div class="panel"><div class="tbl-wrap"><table><thead><tr><th>Part</th><th>Type</th><th class="r">Ergo</th><th class="r">Recoil</th><th class="r">Accuracy</th><th class="r">Velocity</th><th class="r">Weight</th><th class="r">Fits</th></tr></thead><tbody id="rows"></tbody></table></div>
+    <div class="panel"><div class="tbl-wrap"><table><thead><tr><th>Part</th><th>Type</th><th class="r">Ergo</th><th class="r">Recoil</th><th class="r">Accuracy</th><th class="r">Velocity</th><th class="r">Weight</th><th class="r">Fits</th>${dotdOn() ? '<th class="r">Armory</th>' : ''}</tr></thead><tbody id="rows"></tbody></table></div>
     <button class="btn more" id="more" hidden>Show more</button></div>`;
   const draw = () => {
     const q = state.pq.trim().toLowerCase();
@@ -771,7 +804,7 @@ function pageParts() {
     document.getElementById('rows').innerHTML = list.slice(0, state.plimit).map(([t, p]) => `<tr class="link" data-href="#/p/${t}">
       <td><div class="ic">${icon(t, 'ico')}<span>${esc(p.n)}</span></div></td><td>${esc(catName(p.c))}${p.cap ? ` · ${p.cap} rds` : ''}</td>
       ${cell(p.e, false)}${cell(p.r, true, '%')}${cell(p.a, false, '%')}${cell(p.v, false, '%')}
-      <td class="r">${fmt(p.w, 3)}</td><td class="r">${p.g?.length || 0} guns</td></tr>`).join('');
+      <td class="r">${fmt(p.w, 3)}</td><td class="r">${p.g?.length || 0} guns</td>${dotdOn() ? `<td class="r">${priceTag(t)}</td>` : ''}</tr>`).join('');
     const more = document.getElementById('more');
     more.hidden = list.length <= state.plimit;
     more.textContent = `Show more (${list.length - state.plimit} left)`;
@@ -820,7 +853,7 @@ function pagePart(tpl) {
         <div class="panel"><h2>Stats</h2><div class="stats">
           ${row('Ergonomics', sg(p.e, false))}${row('Recoil', sg(p.r, true, '%'))}
           ${row('Accuracy', sg(p.a, false, '%'))}${row('Muzzle velocity', sg(p.v, false, '%'))}
-          ${row('Loudness', sg(p.l, true))}${row('Weight', fmt(p.w, 3) + ' kg')}
+          ${row('Loudness', sg(p.l, true))}${row('Weight', fmt(p.w, 3) + ' kg')}${dotdOn() ? row('DOTD armory', priceTag(tpl)) : ''}
           ${p.cap ? row('Capacity', p.cap + ' rds') : ''}${p.zoom ? row('Magnification', [...new Set(p.zoom.flat())].map(z => z + '×').join(' / ')) : ''}
           ${p.sr ? row('Sighting range', p.sr + ' m') : ''}${p.copies ? row('Max per weapon', p.copies) : ''}
           ${p.dev?.length ? row('Modes', p.dev.map(d => DEV[d] || d).join(', ')) : ''}${p.var ? row('Also loads', p.var.map(c => esc(D.calibres[c]?.label || c)).join(', ')) : ''}
@@ -840,7 +873,9 @@ function pageAmmo() {
   const users = {};
   for (const [k, w] of Object.entries(D.weapons)) (users[w.cal] ||= []).push(k);
   const cals = Object.entries(D.calibres).sort((a, b) => (users[b[0]]?.length || 0) - (users[a[0]]?.length || 0));
-  app.innerHTML = `<div class="chips">${cals.map(([k, c]) => `<a class="chip" href="#/ammo/${k}">${esc(c.label)}<i>${c.rounds.length}</i></a>`).join('')}</div>` +
+  const supplies = dotdOn() && DOTD.other.length ? `<section class="panel"><h2>Dawn of the Dead armory — supplies and vanilla-calibre rounds</h2><div class="tbl-wrap"><table><tbody>
+    ${DOTD.other.map(o => `<tr><td>${esc(o.n)}<span class="sub">${esc(o.s)}${o.l ? ` · DOTD level ${o.l}` : ''}</span></td><td class="r">${money(o.p)}${o.k > 1 ? ` / ${o.k}` : ''}</td></tr>`).join('')}</tbody></table></div></section>` : '';
+  app.innerHTML = `<div class="chips">${cals.map(([k, c]) => `<a class="chip" href="#/ammo/${k}">${esc(c.label)}<i>${c.rounds.length}</i></a>`).join('')}</div>` + supplies +
     cals.map(([k, c]) => `<section class="cal panel" id="cal-${k}"><h3>${esc(c.label)}</h3>
       <span class="tag">${esc(c.class)}</span> <span class="tag">${c.rounds.length} rounds</span> <span class="tag">${users[k]?.length || 0} weapons</span>
       <div class="chips who">${(users[k] || []).map(w => `<a class="chip" href="#/w/${w}">${esc(D.items[D.weapons[w].tpl].sn || w)}</a>`).join('')}</div>
@@ -851,7 +886,7 @@ function notFound() { app.innerHTML = '<p class="loading">Nothing here. <a href=
 
 // ------------------------------------------------------------------ router
 function route() {
-  viewer?.dispose(); viewer = null;
+  viewer?.dispose(); viewer = null; liveHash = null;
   if (modKey) { document.removeEventListener('keydown', modKey); modKey = null; }
   document.body.classList.remove('modlock');
   pickerEl.hidden = true;
@@ -873,6 +908,21 @@ document.addEventListener('click', e => {
 
 fetch('data/data.json').then(r => r.json()).then(d => {
   D = d;
+  fetch('data/dotd.json').then(r => (r.ok ? r.json() : null)).catch(() => null).then(x => {
+    if (!x) return;
+    DOTD = x;
+    const b = document.getElementById('dotd');
+    const paint = () => { b.setAttribute('aria-pressed', state.dotd); b.title = `${x.mod} ${x.version}: armory prices and DOTD level locks`; };
+    b.hidden = false; paint();
+    b.onclick = () => {
+      state.dotd = !state.dotd;
+      try { localStorage.setItem('efz-dotd', state.dotd ? '1' : '0'); } catch { /* private window */ }
+      paint();
+      if (liveHash) history.replaceState(null, '', liveHash());   // keep the build being edited
+      route();
+    };
+    if (state.dotd) route();
+  });
   document.getElementById('modver').textContent = 'mod v' + d.mod.version;
   addEventListener('hashchange', route);
   route();

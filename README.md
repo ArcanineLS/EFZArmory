@@ -10,6 +10,8 @@ generated straight from the mod's files.
   Functional / Gear filters, named builds saved in the browser, and a shareable link for any build.
 - **Game build codes** – *Copy game code* gives the mod's own `TWB2|…` code (paste it in-game under Weapon builds →
   Open… → Build code → Open code); *Paste game code* opens a code from the game's Publish… button on the site.
+- **Dawn of the Dead server toggle** – overlays that server's armory terminal (ESS Weaponry): prices for guns, parts,
+  magazines and ammo, the DOTD level each gun class unlocks at, and what is not sold.
 - **Parts** – 2,298 attachments: stats, which guns they fit, which slots take them, what mounts on them, conflicts.
 - **Ammo** – 31 calibres, every round with its in-game effect and the guns that fire it.
 
@@ -29,6 +31,9 @@ Push the repository, then *Settings → Pages → Deploy from a branch → main 
 
     python tools/build.py "D:/SteamCMD/steamapps/workshop/content/108600/3824755284/mods"
     cd tools && npm install && node meshopt.mjs
+
+For the Dawn of the Dead layer: `python tools/build_dotd.py "<...>/3822887316/mods/SA_ESS_Weaponry"` (writes
+`data/dotd.json`; delete that file to hide the toggle).
 
 Needs Python 3 with `numpy` and `Pillow`, and Node.js. `build.py` writes `data/data.json`, converts each part's FBX to
 a quantized GLB in `models/`, and shrinks textures and icons to WebP (`tex/`, `icons/`). `meshopt.mjs` then compresses
