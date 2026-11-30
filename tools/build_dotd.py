@@ -43,7 +43,10 @@ def main():
         elif key not in items:
             items[key] = row
     out = {'name': 'Dawn of the Dead', 'mod': info.get('name'), 'version': info.get('modversion'),
-           'locks': locks, 'items': items, 'other': other}
+           'locks': locks, 'items': items, 'other': other,
+           # Sandbox FirearmRange on the server: not in the workshop files; read off an in-game tooltip
+           # (AUG A1 shows Range 30 = its class reach x1, where the mod's default x2 gives 60).
+           'range': 1}
     p = os.path.join(ROOT, 'data', 'dotd.json')
     json.dump(out, open(p, 'w', encoding='utf8'), separators=(',', ':'), ensure_ascii=False)
     kinds = {}

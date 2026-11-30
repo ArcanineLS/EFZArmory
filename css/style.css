@@ -217,3 +217,7 @@ body.modlock { overflow: hidden; }
 .pr { color: #e58a7d; }
 h2.sub { margin-top: 16px; color: #e58a7d; }
 @media (max-width: 700px) { .toggle { font-size: 0; gap: 0; padding: 5px 6px; } .toggle::after { content: "DOTD"; font-size: 11px; margin-left: 6px; } }
+
+h2.withsel { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+h2.withsel label { text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
+h2.withsel select { padding: 3px 6px; }

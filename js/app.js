@@ -101,6 +101,8 @@ function requiredMissing(rootTpl, tree) {
   return missing.sort();
 }
 
+// Sandbox FirearmRange: the mod's default, or the Dawn of the Dead server's value when its toggle is on.
+const rangeMul = () => (dotdOn() && DOTD.range ? DOTD.range : D.mod.range);
 const refCache = {};
 const refStats = key => refCache[key] ||= calcStats(key, D.weapons[key].presets[D.weapons[key].def]);
 
@@ -115,7 +117,7 @@ function pzStats(key, s) {
   return {
     aimingTime: Math.floor(b.AimingTime * (100 + ref.ergonomics) / (100 + s.ergonomics) + 0.5),
     recoilDelay: Math.max(1, Math.floor(b.RecoilDelay * s.recoilUp / (ref.recoilUp || 1) + 0.5)),
-    maxRange: Math.max(5, Math.floor((b.MaxRangeBase || b.MaxRange) * D.mod.range * (1 + dv / 200) + 0.5)),
+    maxRange: Math.max(5, Math.floor((b.MaxRangeBase || b.MaxRange) * rangeMul() * (1 + dv / 200) + 0.5)),
     hitChance: b.HitChance + Math.max(-8, Math.min(8, Math.floor((s.accuracy - ref.accuracy) / 4 + 0.5))),
     soundRadius: Math.max(1, Math.floor(b.SoundRadius * radius + 0.5)),
     maxAmmo: s.capacity,
@@ -351,7 +353,7 @@ function mountViewer(host) {
 
 // ------------------------------------------------------------------ pages
 const weaponClass = k => CLASS[D.items[D.weapons[k].tpl].c] || D.items[D.weapons[k].tpl].c;
-const state = { dotd: (() => { try { return localStorage.getItem('efz-dotd') === '1'; } catch { return false; } })(), wq: '', wclass: '', wcal: '', wsort: 'name', pq: '', pcat: '', pgun: '', plimit: 120 };
+const state = { dotd: (() => { try { return localStorage.getItem('efz-dotd') === '1'; } catch { return false; } })(), aim: (() => { try { return Math.min(10, Math.max(0, +localStorage.getItem('efz-aim') || 0)); } catch { return 0; } })(), wq: '', wclass: '', wcal: '', wsort: 'name', pq: '', pcat: '', pgun: '', plimit: 120 };
 
 function pageWeapons() {
   const classes = {}, cals = {};
@@ -508,7 +510,7 @@ function pageWeapon(key, shared) {
         ${row('Weapon', g ? money(g.p) : 'Not sold')}${row('Unlocks at', g ? (g.l ? 'DOTD level ' + g.l : 'Level 0') : '–')}
         ${row('Fitted parts, bought one by one', money(sum))}${row('Fitted parts not sold', unsold)}</div>`;
     }
-    document.getElementById('statpanel').innerHTML = `<h2>Stats — this build</h2>
+    document.getElementById('statpanel').innerHTML = `<h2 class="withsel">Stats — this build<label>Aiming skill <select id="aim">${[...Array(11).keys()].map(n => `<option${n === state.aim ? ' selected' : ''}>${n}</option>`).join('')}</select></label></h2>
       ${meter('Ergonomics', s.ergonomics, 100, delta(s.ergonomics, ref.ergonomics, false))}
       ${meter('Vertical recoil', s.recoilUp, 600, delta(s.recoilUp, ref.recoilUp, true))}
       ${meter('Horizontal recoil', s.recoilBack, 900, delta(s.recoilBack, ref.recoilBack, true))}
@@ -516,14 +518,14 @@ function pageWeapon(key, shared) {
         ${row('Damage', `${fmt(W.pz.MinDamage ?? 0, 2)}–${fmt(W.pz.MaxDamage ?? 0, 2)}`)}
         ${row('Fire rate', `${W.rpm} rpm`)}
         ${row('Range', `${p.maxRange} tiles`, delta(p.maxRange, rp.maxRange, false))}
-        ${row('Hit chance', `${p.hitChance}%`, delta(p.hitChance, rp.hitChance, false))}
+        ${row('Hit chance', `${p.hitChance + (W.pz.AimingPerkHitChanceModifier || 0) * state.aim}%`, delta(p.hitChance, rp.hitChance, false))}
         ${row('Aiming time', p.aimingTime, delta(p.aimingTime, rp.aimingTime, true))}
         ${row('Recoil delay', p.recoilDelay, delta(p.recoilDelay, rp.recoilDelay, true))}
         ${row('Capacity', `${p.maxAmmo} rds`, delta(p.maxAmmo, rp.maxAmmo, false))}
         ${row('Weight', `${fmt(s.weight, 2)} kg`, delta(s.weight, ref.weight, true, 2))}
         ${row('Noise radius', `${p.soundRadius} tiles`, delta(p.soundRadius, rp.soundRadius, true))}
         ${row('Suppressed', s.silenced ? 'Yes' : 'No')}
-        ${row('Crit chance', `${W.pz.CriticalChance ?? '–'}%`)}
+        ${row('Crit chance', `${(W.pz.CriticalChance ?? 0) + (W.pz.AimingPerkCritModifier || 0) * state.aim}%`)}
         ${row('Crit multiplier', `×${W.pz.CritDmgMultiplier ?? '–'}`)}
         ${row('Jam chance', W.pz.JamGunChance ?? '–')}
         ${row('Durability', W.pz.ConditionMax ?? '–')}
@@ -531,7 +533,8 @@ function pageWeapon(key, shared) {
         ${row('Pellets', W.pz.ProjectileCount ?? 1)}
       </div>
       ${shopHtml}
-      <p class="note">Coloured numbers compare against the default build. Range uses the mod's default sandbox multiplier (×${D.mod.range}).</p>`;
+      <p class="note">Coloured numbers compare against the default build. Range uses ${dotdOn() && DOTD.range ? 'the Dawn of the Dead server setting' : "the mod's default sandbox multiplier"} (×${rangeMul()}). Hit and crit chance include your Aiming skill (+${W.pz.AimingPerkHitChanceModifier || 0}% hit, +${W.pz.AimingPerkCritModifier || 0}% crit per level), as the in-game tooltip does.</p>`;
+    document.getElementById('aim').onchange = e => { state.aim = +e.target.value; try { localStorage.setItem('efz-aim', state.aim); } catch { /* private window */ } drawStats(); };
     const warn = [];
     if (s.missing.length) warn.push(`Not ready to fire — required slot empty: ${s.missing.map(m => esc(slotLabel(slotOf(m)))).join(', ')}`);
     for (const [a, b] of conflicts(W.tpl, tree)) warn.push(`${esc(D.items[a].sn || D.items[a].n)} conflicts with ${esc(D.items[b].sn || D.items[b].n)}`);
