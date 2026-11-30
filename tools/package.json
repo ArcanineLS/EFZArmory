@@ -1,0 +1,6 @@
+{
+  "name": "efz-armory-tools",
+  "private": true,
+  "type": "module",
+  "dependencies": { "meshoptimizer": "^0.22.0", "three": "^0.170.0" }
+}
