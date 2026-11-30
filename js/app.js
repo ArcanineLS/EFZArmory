@@ -152,6 +152,83 @@ function replacePart(rootTpl, tree, path, tpl) {
   return next;
 }
 
+// ------------------------------------------------------------------ build suggestions
+// Part stats add up, so the best part for a slot is its own score plus the best its own slots can carry.
+const GOALS = {
+  balanced: { label: 'Balanced', hint: 'Low recoil and good handling together', score: p => -(p.r || 0) + (p.e || 0) * 0.7 - (p.w || 0) * 0.5 },
+  recoil: { label: 'Lowest recoil', hint: 'Every part that tames the kick', score: p => -(p.r || 0) + (p.e || 0) * 0.05 - (p.w || 0) * 0.1 },
+  ergo: { label: 'Best handling', hint: 'Highest ergonomics: fastest aiming', score: p => (p.e || 0) - (p.r || 0) * 0.05 - (p.w || 0) * 0.1 },
+  quiet: { label: 'Quiet', hint: 'Suppressed, as silent as the gun allows', score: p => -(p.l || 0) * 2 + (p.c === 'Silencer' ? 40 : 0) - (p.r || 0) * 0.5 + (p.e || 0) * 0.2 },
+  mag: { label: 'Biggest magazine', hint: 'Most rounds, then balanced', score: p => (p.clip || p.internalMagazine ? (p.cap || 0) * 2 : 0) - (p.r || 0) * 0.3 + (p.e || 0) * 0.2 },
+  light: { label: 'Lightest', hint: 'Only what the gun needs to fire', score: p => -(p.w || 0) * 10 + (p.e || 0) * 0.01 },
+};
+const OPTICS = new Set(['Collimator', 'CompactCollimator', 'OpticScope', 'AssaultScope', 'SpecialScope']);
+function suggestBuild(key, goal, onlySold) {
+  const W = D.weapons[key], raw = GOALS[goal].score, memo = new Map();
+  const isSight = p => p.c === 'IronSight' || OPTICS.has(p.c);
+  const score = p => (goal !== 'light' && isSight(p) ? 3 : 0) + raw(p) +   // a gun wants sights
+    (goal !== 'light' && goal !== 'mag' && (p.clip || p.internalMagazine) ? Math.min(p.cap || 0, W.base.MaxAmmo || 0) * 0.5 : 0);   // reach the standard capacity
+  const must = sl => sl.q || sl.n === 'mod_magazine';
+  const opts = sl => {
+    const all = D.filters[sl.f].filter(t => D.items[t] && !banned.has(t));
+    if (!onlySold || !DOTD) return all;
+    const sold = all.filter(t => DOTD.items[t]);
+    return sold.length || !must(sl) ? sold : all;
+  };
+  const slotsOf = tpl => (D.items[tpl].s || []).filter(sl => D.items[tpl].fr?.[sl.n]);
+  const best = tpl => {
+    if (memo.has(tpl)) return memo.get(tpl);
+    let v = score(D.items[tpl]);
+    memo.set(tpl, v);                                   // guards against parts that can carry each other
+    for (const sl of slotsOf(tpl)) {
+      let m = -Infinity;
+      for (const t of opts(sl)) m = Math.max(m, best(t));
+      if (m > -Infinity && (must(sl) || m > 0)) v += m;
+    }
+    memo.set(tpl, v);
+    return v;
+  };
+  const banned = new Set();
+  let tree, count, installed, blockers, optic;
+  const clashes = t => (D.items[t].x || []).some(x => installed.has(x)) || [...installed].some(i => (D.items[i].x || []).includes(t));
+  const fill = (tpl, parent) => {
+    for (const sl of slotsOf(tpl)) {
+      let pick = null, val = -Infinity;
+      for (const t of opts(sl)) {
+        if ((count[t] || 0) >= (D.items[t].copies || 1) || clashes(t) || (optic && OPTICS.has(D.items[t].c))) continue;   // one optic is enough
+        const v = best(t);
+        if (v > val) { val = v; pick = t; }
+      }
+      if (!pick && must(sl)) {                          // everything that fits clashes with a part already chosen
+        const want = opts(sl).sort((a, b) => best(b) - best(a))[0];
+        if (want) for (const i of installed) if (i !== W.tpl && ((D.items[i].x || []).includes(want) || (D.items[want].x || []).includes(i))) blockers.add(i);
+      }
+      if (!pick || !(must(sl) || val > 0)) continue;
+      const path = parent === '' ? sl.n : parent + '/' + sl.n;
+      tree[path] = pick; count[pick] = (count[pick] || 0) + 1; installed.add(pick);
+      if (OPTICS.has(D.items[pick].c)) optic = true;
+      fill(pick, path);
+    }
+  };
+  for (let pass = 0; pass < 12; pass++) {              // drop the blocking part and try again
+    tree = {}; count = {}; installed = new Set([W.tpl]); blockers = new Set(); optic = false;
+    fill(W.tpl, '');
+    if (!blockers.size) break;
+    for (const b of blockers) banned.add(b);
+    memo.clear();
+  }
+  // prune: an optional part that carries nothing and adds nothing (an empty mount, a spare rail)
+  for (let again = true; again;) {
+    again = false;
+    for (const path of Object.keys(tree)) {
+      const part = D.items[tree[path]], sl = slotDef(W.tpl, tree, path);
+      if (must(sl) || score(part) > 0 || Object.keys(tree).some(q => q.startsWith(path + '/'))) continue;
+      delete tree[path]; again = true;
+    }
+  }
+  return tree;
+}
+
 // ------------------------------------------------------------------ in-game build codes (port of TW/Builds.lua)
 //   TWB2|<weapon>|<name>|<parent>.<slot>=<template>,...|<adler32>   — what PUBLISH gives and OPEN CODE takes
 const depthOf = p => p.split('/').length;
@@ -346,7 +423,7 @@ class Viewer {
 }
 
 function mountViewer(host) {
-  try { viewer = new Viewer(host); window.efzViewer = viewer; }
+  try { viewer = new Viewer(host); window.efzViewer = viewer; window.efz = { suggestBuild, calcStats, conflicts, GOALS, data: D }; }
   catch (e) { host.insertAdjacentHTML('beforeend', '<p class="loading">3D view needs WebGL, which this browser has turned off.</p>'); viewer = null; }
   return viewer;
 }
@@ -458,6 +535,7 @@ function pageWeapon(key, shared) {
             <select id="preset" aria-label="Build preset">${presetNames.map(n => `<option value="${esc(n)}">${n === W.def ? 'Default build' : 'Preset'}: ${esc(n)}</option>`).join('')}</select>
             <button class="btn" id="refit">Reset view</button>
             <button class="btn modbtn" id="modon">Weapon modding</button>
+            <button class="btn" id="suggest">Suggest build</button>
             <button class="btn" id="copycode" title="Paste it in-game: Weapon builds → Open… → Build code → Open code">Copy game code</button>
           </div>
           <div class="modui" id="modui" hidden>
@@ -471,7 +549,7 @@ function pageWeapon(key, shared) {
             <svg class="modlines" id="modlines"></svg><div id="modcells"></div>
             <div class="modbuild" id="modbuild">
               <input id="bname" placeholder="Build name" maxlength="40" aria-label="Build name">
-              <button data-b="new">New build</button><button data-b="open">Open…</button>
+              <button data-b="suggest" class="hl2">Suggest build…</button><button data-b="new">New build</button><button data-b="open">Open…</button>
               <button data-b="save">Save</button><button data-b="code" class="hl">Copy game code</button>
               <button data-b="paste">Paste game code…</button><button data-b="share">Copy link</button>
               <button data-b="delete" class="danger">Delete build</button>
@@ -708,7 +786,8 @@ function pageWeapon(key, shared) {
   document.getElementById('modbuild').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     const name = nameEl.value.trim(), all = readSaved();
-    if (b.dataset.b === 'new') { load({}, ''); say('Bare weapon — fit the required parts.'); }
+    if (b.dataset.b === 'suggest') openSuggest();
+    else if (b.dataset.b === 'new') { load({}, ''); say('Bare weapon — fit the required parts.'); }
     else if (b.dataset.b === 'open') openBuilds();
     else if (b.dataset.b === 'save') {
       if (!name) { say('Type a build name first.'); nameEl.focus(); return; }
@@ -725,6 +804,33 @@ function pageWeapon(key, shared) {
     }
   };
   document.getElementById('copycode').onclick = e => { gameCode(); e.target.textContent = 'Code copied'; setTimeout(() => { e.target.textContent = 'Copy game code'; }, 1600); };
+  const openSuggest = () => {
+    let onlySold = dotdOn();
+    const draw = () => {
+      const rows = Object.entries(GOALS).map(([g, def]) => {
+        const t = suggestBuild(key, g, onlySold), st = calcStats(key, t), pz = pzStats(key, st);
+        let cost = 0;
+        if (dotdOn()) for (const x of Object.values(t)) cost += shop(x)?.p || 0;
+        return { g, def, t, st, pz, cost };
+      });
+      pickerEl.innerHTML = `<div class="sheet" role="dialog" aria-label="Suggest a build"><header><div class="t"><h3>Suggest a build</h3><button class="btn" id="pclose">Close</button></div>
+        <p class="sgnote">Picks the best part for every slot of the ${esc(D.items[W.tpl].sn || W.n)} for one goal. Click one to load it, then tweak any slot.</p>
+        ${dotdOn() ? `<label class="sgsold"><input type="checkbox" id="sgsold"${onlySold ? ' checked' : ''}> Only parts sold at the Dawn of the Dead armory</label>` : ''}</header>
+        <div class="list">${rows.map(r => `<button class="opt sg" data-g="${r.g}"><span class="nm">${esc(r.def.label)}<small>${esc(r.def.hint)}${r.st.missing.length ? ' · incomplete: no part fits a required slot' : ''}</small></span>
+          <span class="d"><span>Recoil ${fmt(r.st.recoilUp, 0)} / ${fmt(r.st.recoilBack, 0)}</span><span>Ergo ${fmt(r.st.ergonomics, 0)} · ${fmt(r.st.weight, 2)} kg</span>
+          <span>${r.pz.maxAmmo} rds · ${r.st.silenced ? 'suppressed' : 'loud'}${dotdOn() ? ' · ' + money(r.cost) : ''}</span></span></button>`).join('')}</div></div>`;
+      pickerEl.hidden = false;
+      pickerEl.onclick = e => {
+        const o = e.target.closest('.opt');
+        if (o) { const r = rows.find(x => x.g === o.dataset.g); load(r.t, r.def.label); say(`Loaded the “${r.def.label}” suggestion.`); }
+        if (o || e.target === pickerEl || e.target.id === 'pclose') pickerEl.hidden = true;
+      };
+      const cb = document.getElementById('sgsold');
+      if (cb) cb.onchange = () => { onlySold = cb.checked; draw(); };
+    };
+    draw();
+  };
+  document.getElementById('suggest').onclick = openSuggest;
   document.getElementById('modrevert').onclick = () => { tree = { ...loaded }; redraw(false); say('Reverted.'); };
 
   liveHash = () => shareHash(key, tree);

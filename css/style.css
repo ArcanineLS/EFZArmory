@@ -221,3 +221,11 @@ h2.sub { margin-top: 16px; color: #e58a7d; }
 h2.withsel { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 h2.withsel label { text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
 h2.withsel select { padding: 3px 6px; }
+
+/* build suggestions */
+.opt.sg { grid-template-columns: minmax(0, 1fr) auto; padding: 10px; }
+.sgnote { color: var(--dim); margin: 0 0 8px; font-size: 13px; }
+.sgsold { display: flex; gap: 8px; align-items: center; cursor: pointer; font-size: 13px; }
+.sgsold input { accent-color: #b5483b; }
+.modbuild button.hl2 { background: var(--accent); color: var(--accent-ink); margin-bottom: 6px; }
+.picker header .sgsold input { width: auto; }

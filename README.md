@@ -12,6 +12,8 @@ generated straight from the mod's files.
   Open… → Build code → Open code); *Paste game code* opens a code from the game's Publish… button on the site.
 - **Dawn of the Dead server toggle** – overlays that server's armory terminal (ESS Weaponry): prices for guns, parts,
   magazines and ammo, the DOTD level each gun class unlocks at, and what is not sold.
+- **Suggest build** – one click builds the gun for a goal (balanced, lowest recoil, best handling, quiet, biggest
+  magazine, lightest), respecting slot rules, conflicts and, with the server toggle on, what the armory sells.
 - **Parts** – 2,298 attachments: stats, which guns they fit, which slots take them, what mounts on them, conflicts.
 - **Ammo** – 31 calibres, every round with its in-game effect and the guns that fire it.
 
